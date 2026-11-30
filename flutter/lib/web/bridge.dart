@@ -1575,6 +1575,7 @@ class RustdeskImpl {
       {required int windowId,
       required int lagMs,
       required int pointerDowns,
+      required int frames,
       dynamic hint}) {}
   Future<int> mainUiPing({required int sentMs, dynamic hint}) =>
       Future.value(sentMs);

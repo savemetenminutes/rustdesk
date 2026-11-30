@@ -326,7 +326,8 @@ void installUiDiagnostics() {
     final lagMs = lag.inMilliseconds < 0 ? 0 : lag.inMilliseconds;
     if (lagMs > _maxLagMs) _maxLagMs = lagMs;
     try {
-      bind.mainUiHeartbeat(windowId: stateGlobal.windowId, lagMs: lagMs, pointerDowns: _pointerDowns);
+      bind.mainUiHeartbeat(
+          windowId: stateGlobal.windowId, lagMs: lagMs, pointerDowns: _pointerDowns, frames: _frames);
     } catch (_) {}
     if (lag >= _kLagWarn) {
       stalled = true;

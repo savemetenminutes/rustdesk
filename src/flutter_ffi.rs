@@ -750,9 +750,9 @@ pub fn session_peer_option(session_id: SessionID, name: String, value: String) {
 }
 
 /// Heartbeat of a window isolate, once per second; `lag_ms` is the isolate's event-loop lag, `pointer_downs` its total
-/// of pointer-downs (`ui_watchdog`).
-pub fn main_ui_heartbeat(window_id: i64, lag_ms: i64, pointer_downs: i64) -> SyncReturn<()> {
-    crate::ui_watchdog::heartbeat(window_id, lag_ms, pointer_downs);
+/// of pointer-downs, `frames` its total of rasterized frames (`FrameTiming`s) (`ui_watchdog`).
+pub fn main_ui_heartbeat(window_id: i64, lag_ms: i64, pointer_downs: i64, frames: i64) -> SyncReturn<()> {
+    crate::ui_watchdog::heartbeat(window_id, lag_ms, pointer_downs, frames);
     SyncReturn(())
 }
 

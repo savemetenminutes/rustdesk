@@ -126,6 +126,14 @@ winapi = { version = "0.3", features = [
     "cfgmgr32",
     "ioapiset",
     "winspool",
+    "d3d11",
+    "d3dcommon",
+    "dxgi",
+    "dxgi1_2",
+    "dxgi1_4",
+    "dxgiformat",
+    "dxgitype",
+    "winerror",
 ] }
 windows = { version = "0.61", features = [
     "Win32",

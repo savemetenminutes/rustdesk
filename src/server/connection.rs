@@ -1266,6 +1266,12 @@ impl Connection {
             try_stop_record_cursor_pos();
         }
         super::audio_service::set_connection_input_device(conn.inner.id(), None);
+        // Recording devices this connection changed go back to their values from before the session.
+        #[cfg(windows)]
+        {
+            let conn_id = conn.inner.id();
+            std::thread::spawn(move || super::recording_restore::on_connection_closed(conn_id));
+        }
         conn.on_close("End", true).await;
         log::info!("#{} connection loop exited", id);
     }
@@ -4127,19 +4133,29 @@ impl Connection {
                     Some(misc::Union::RecordingDeviceControl(c)) => {
                         if self.audio && self.keyboard {
                             let mut inner = self.inner.clone();
+                            let conn_id = self.inner.id();
                             std::thread::spawn(move || {
-                                if c.set_default {
-                                    super::virtual_microphone::set_default_recording(&c.device);
+                                if c.keep {
+                                    super::recording_restore::keep(conn_id);
+                                    inner.send(Arc::new(audio_inputs_message(String::new())));
+                                    return;
                                 }
-                                if c.volume >= 0 {
-                                    super::virtual_microphone::set_recording_volume(&c.device, c.volume as u32);
-                                }
-                                if c.set_boost {
-                                    crate::client::microphone_boost::set(&c.device, c.boost_db);
-                                }
-                                if c.set_listen {
-                                    super::virtual_microphone::set_listen(&c.device, c.listen, &c.listen_target);
-                                }
+                                // Under `recording_restore::change()`: these changes do not move the values restored
+                                // when the session ends.
+                                super::recording_restore::change(conn_id, &c, || {
+                                    if c.set_default {
+                                        super::virtual_microphone::set_default_recording(&c.device);
+                                    }
+                                    if c.volume >= 0 {
+                                        super::virtual_microphone::set_recording_volume(&c.device, c.volume as u32);
+                                    }
+                                    if c.set_boost {
+                                        crate::client::microphone_boost::set(&c.device, c.boost_db);
+                                    }
+                                    if c.set_listen {
+                                        super::virtual_microphone::set_listen(&c.device, c.listen, &c.listen_target);
+                                    }
+                                });
                                 inner.send(Arc::new(audio_inputs_message(String::new())));
                             });
                         }

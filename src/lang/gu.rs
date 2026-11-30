@@ -871,5 +871,8 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Audio devices", ""),
         ("Setting", ""),
         ("expression errors", ""),
+        ("remote-microphone-keep-tip", ""),
+        ("Keep after the session", ""),
+        ("The remote PC keeps these recording device settings", ""),
     ].iter().cloned().collect();
 }

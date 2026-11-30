@@ -1007,6 +1007,16 @@ pub fn session_control_remote_recording_device(
     }
 }
 
+/// Asks the peer to keep its recording devices' current settings after the session (`RecordingDeviceControl.keep`).
+pub fn session_keep_remote_recording_devices(session_id: SessionID) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        crate::client::Interface::send(
+            &*session,
+            crate::client::Data::Message(crate::client::audio_devices::keep_recording_devices_message()),
+        );
+    }
+}
+
 /// Peak level (0..1) of this side's input device `device` since the previous call (starts a level meter).
 pub fn main_get_input_level(device: String) -> SyncReturn<f64> {
     #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "ios")))]

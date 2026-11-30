@@ -163,6 +163,18 @@ pub fn recording_device_control_message(
     msg
 }
 
+/// `Misc.recording_device_control` with `keep`: the controlled side keeps its recording devices' current settings
+/// after the session.
+pub fn keep_recording_devices_message() -> Message {
+    let mut c = RecordingDeviceControl::new();
+    c.keep = true;
+    let mut misc = Misc::new();
+    misc.set_recording_device_control(c);
+    let mut msg = Message::new();
+    msg.set_misc(misc);
+    msg
+}
+
 /// `Misc.install_virtual_microphone` for driver `driver` ("vb-cable").
 pub fn install_virtual_microphone_message(driver: &str) -> Message {
     let mut misc = Misc::new();

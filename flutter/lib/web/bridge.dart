@@ -1646,6 +1646,11 @@ class RustdeskImpl {
     return Future.value();
   }
 
+  Future<void> sessionKeepRemoteRecordingDevices(
+      {required UuidValue sessionId, dynamic hint}) {
+    return Future.value();
+  }
+
   double mainGetInputLevel({required String device, dynamic hint}) => 0;
 
   double sessionGetRemoteRecordingLevel(

@@ -39,6 +39,8 @@ pub mod audio_service;
 pub mod terminal_helper;
 #[cfg(target_os = "windows")]
 pub mod virtual_microphone;
+#[cfg(target_os = "windows")]
+pub mod recording_restore;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod terminal_service;
 cfg_if::cfg_if! {
@@ -679,6 +681,8 @@ pub async fn start_server(is_server: bool, no_server: bool) {
 
     if is_server {
         crate::common::set_server_running(true);
+        #[cfg(windows)]
+        std::thread::spawn(recording_restore::restore_leftover);
         std::thread::spawn(move || {
             if let Err(err) = crate::ipc::start("") {
                 log::error!("Failed to start ipc: {}", err);

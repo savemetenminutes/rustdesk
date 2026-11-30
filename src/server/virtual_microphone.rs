@@ -3,7 +3,9 @@
 //! - `recording_state()` lists the active recording endpoints (friendly names), the default recording endpoint
 //!   (`eConsole`) with its endpoint volume and Microphone Boost, and the virtual microphone pair.
 //! - `set_default_recording(name)` makes a recording endpoint the Windows default for every role (`eConsole`,
-//!   `eMultimedia`, `eCommunications`); the change stays after the session ends.
+//!   `eMultimedia`, `eCommunications`); `recording_restore` sets the default per role, and the volume, boost and
+//!   Listen settings a session changed, back to the values last chosen outside RustDesk when the last session that
+//!   changed them closes.
 //! - The virtual microphone is a virtual audio cable (`PAIRS`): the controller's microphone stream plays into its
 //!   playback endpoint and arrives on its recording endpoint, which applications record from once it is the default.
 //!
@@ -371,6 +373,99 @@ pub fn set_recording_volume(name: &str, percent: u32) {
             Ok(true) => log::info!("Volume of recording device \"{name}\" set to {percent}%"),
             Ok(false) => log::warn!("Recording device \"{name}\" is not present"),
             Err(e) => log::error!("Failed to set the volume of \"{name}\": {e}"),
+        }
+    });
+}
+
+/// Settings of one recording endpoint that `Misc.recording_device_control` changes, as `recording_device_settings()`
+/// reads them; `recording_restore` keeps them to restore at the end of a session.
+#[derive(Clone, Debug, Default, serde_derive::Serialize, serde_derive::Deserialize)]
+pub struct RecordingDeviceSettings {
+    /// Endpoint volume, percent; `None` when unreadable.
+    pub volume: Option<u32>,
+    /// "Listen to this device".
+    pub listen: bool,
+    /// Playback endpoint id of "Playback through this device"; "" = Default Playback Device.
+    pub listen_target_id: String,
+}
+
+/// Volume and Listen settings of recording endpoint `name`; `None` when it is not present.
+pub fn recording_device_settings(name: &str) -> Option<RecordingDeviceSettings> {
+    let name = name.to_owned();
+    crate::audio_device_thread::run(move || unsafe {
+        let endpoint = find_recording(&name).ok().flatten()?;
+        let mut s = RecordingDeviceSettings::default();
+        if let Ok(volume) = endpoint.device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+            if let Ok(level) = volume.GetMasterVolumeLevelScalar() {
+                s.volume = Some((level * 100.0).round() as u32);
+            }
+        }
+        if let Ok(store) = endpoint.device.OpenPropertyStore(STGM_READ) {
+            if let Ok(v) = store.GetValue(&PKEY_LISTEN_ENABLED) {
+                s.listen = bool::try_from(&v).unwrap_or(false);
+            }
+            if let Ok(v) = store.GetValue(&PKEY_LISTEN_TARGET) {
+                s.listen_target_id = v.to_string();
+            }
+        }
+        Some(s)
+    })
+    .flatten()
+}
+
+/// Sets "Listen to this device" of recording endpoint `name` with playback endpoint id `target_id` ("" = Default
+/// Playback Device).
+pub fn set_listen_target_id(name: &str, listen: bool, target_id: &str) {
+    let (name, target_id) = (name.to_owned(), target_id.to_owned());
+    crate::audio_device_thread::run(move || unsafe {
+        let result = (|| -> windows::core::Result<bool> {
+            let Some(endpoint) = find_recording(&name)? else {
+                return Ok(false);
+            };
+            let unknown: IUnknown = CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)?;
+            let mut raw: *mut c_void = std::ptr::null_mut();
+            unknown.query(&IID_IPOLICY_CONFIG, &mut raw).ok()?;
+            let policy = IUnknown::from_raw(raw);
+            type SetPropertyValue =
+                unsafe extern "system" fn(*mut c_void, PCWSTR, i32, *const PROPERTYKEY, *const PROPVARIANT) -> HRESULT;
+            let vtable = *(policy.as_raw() as *const *const usize);
+            let set: SetPropertyValue = std::mem::transmute(*vtable.add(SET_PROPERTY_VALUE_SLOT));
+            let id: Vec<u16> = endpoint.id.encode_utf16().chain(std::iter::once(0)).collect();
+            let target_value = lpwstr_value(&target_id);
+            set(policy.as_raw(), PCWSTR(id.as_ptr()), 0, &PKEY_LISTEN_TARGET, &target_value).ok()?;
+            let enabled = PROPVARIANT::from(listen);
+            set(policy.as_raw(), PCWSTR(id.as_ptr()), 0, &PKEY_LISTEN_ENABLED, &enabled).ok()?;
+            Ok(true)
+        })();
+        match result {
+            Ok(true) => log::info!("Listen of \"{name}\" restored to {listen} through {target_id:?}"),
+            Ok(false) => log::warn!("Recording device \"{name}\" is not present"),
+            Err(e) => log::error!("Failed to restore Listen of \"{name}\": {e}"),
+        }
+    });
+}
+
+/// Endpoint ids of the default recording device per role: `[(role, id)]` for `eConsole`, `eMultimedia`,
+/// `eCommunications`; a role without a default is left out.
+pub fn default_recording_ids() -> Vec<(i32, String)> {
+    crate::audio_device_thread::run(|| unsafe {
+        [eConsole, eMultimedia, eCommunications]
+            .into_iter()
+            .filter_map(|role| default_endpoint_id(eCapture, role).map(|id| (role.0, id)))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default()
+}
+
+/// Makes each `(role, id)` of `default_recording_ids()` the default recording device of its role again.
+pub fn set_default_recording_ids(ids: &[(i32, String)]) {
+    let ids = ids.to_vec();
+    crate::audio_device_thread::run(move || unsafe {
+        for (role, id) in ids {
+            match set_default_endpoint_role(&id, ERole(role)) {
+                Ok(()) => log::info!("Default recording device of role {role} restored to {id}"),
+                Err(e) => log::error!("Failed to restore the default recording device of role {role} to {id}: {e}"),
+            }
         }
     });
 }

@@ -411,7 +411,8 @@ void audioDevicesDialog(FFI ffi) async {
         );
 
     // A section whose settings are stored per peer shows a floppy glyph after its title; `saved` is its tooltip.
-    Widget heading(String text, {String? saved}) => Padding(
+    // `trailing` follows the title (e.g. the remote microphone's "Keep after the session").
+    Widget heading(String text, {String? saved, List<Widget> trailing = const []}) => Padding(
           padding: const EdgeInsets.only(top: 8, bottom: 4),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(
@@ -423,8 +424,31 @@ void audioDevicesDialog(FFI ffi) async {
                   message: saved,
                   child: const Icon(Icons.save_outlined, size: 14)),
             ],
+            ...trailing,
           ]),
         );
+
+    // The remote PC restores its recording devices when the session ends; this makes their current settings stay.
+    void keepRemoteRecording() {
+      bind.sessionKeepRemoteRecordingDevices(sessionId: sessionId);
+      showToast(_t('The remote PC keeps these recording device settings'));
+    }
+
+    final keepButton = <Widget>[
+      const SizedBox(width: 8),
+      TextButton.icon(
+        style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 6)),
+        icon: const Icon(Icons.push_pin_outlined, size: 14),
+        label: Text(_t('Keep after the session')),
+        onPressed: keepRemoteRecording,
+      ),
+      Tooltip(
+        message: _t('remote-microphone-keep-tip'),
+        child: const Icon(Icons.help_outline, size: 14),
+      ),
+    ];
     final savedForPeer = _t('Saved for this remote PC');
 
     // Output on this PC. The volume belongs to the device that plays ("Windows default" resolves to one).
@@ -448,7 +472,7 @@ void audioDevicesDialog(FFI ffi) async {
     final r = remote;
     final virtualMic = r?.virtualMicrophone ?? '';
     final List<Widget> remoteMicGroup = [heading(_t('Microphone of the remote PC'),
-        saved: _t('remote-microphone-saved-tip'))];
+        saved: _t('remote-microphone-saved-tip'), trailing: r == null ? const [] : keepButton)];
     if (r == null) {
       remoteMicGroup.add(note(fetchDone
           ? _t('The remote PC did not list its devices (it needs a newer RustDesk)')

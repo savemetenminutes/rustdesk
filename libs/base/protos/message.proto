@@ -943,6 +943,9 @@ message RecordingDeviceControl {
   bool set_listen = 6;
   bool listen = 7;
   string listen_target = 8;
+  // Keep the recording devices' current settings after the session: they become the values restored when the
+  // sessions that changed them end. The other fields are ignored.
+  bool keep = 9;
 }
 
 message AudioInputSelection {

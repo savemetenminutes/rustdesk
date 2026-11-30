@@ -27,8 +27,10 @@
 //!   of that swap chain succeeds again.
 //! - `[ui-watchdog] PRESENT-STALL dart_frames=<n> presents=0`: the isolates rasterized frames for `PRESENT_STALL_AFTER`
 //!   and the process made no `Present` call; `[ui-watchdog] PRESENT-RESUME-ALL` when `Present` calls return.
-//! - `[ui-watchdog] VRAM-PRESSURE usage=<MiB> budget=<MiB>`: the process's local video memory usage reached
-//!   `VRAM_PRESSURE` of its budget; `[ui-watchdog] VRAM-OK` below `VRAM_OK`.
+//! - `[ui-watchdog] VRAM-PRESSURE gpu=<used>MiB/<total>MiB proc_dxgi=<usage>MiB/<budget>MiB`: the dedicated video
+//!   memory used on the whole adapter (`\GPU Adapter Memory(*)\Dedicated Usage`, all processes) reached
+//!   `VRAM_PRESSURE` of `DXGI_ADAPTER_DESC::DedicatedVideoMemory`; `[ui-watchdog] VRAM-OK` below `VRAM_OK`.
+//!   `proc_dxgi` is the process's own local usage and budget from `IDXGIAdapter3::QueryVideoMemoryInfo`.
 //! - `[ui-watchdog] ALIVE ...`: every `ALIVE_INTERVAL`, each window's heartbeat age, max lag and frames, each
 //!   display's delivered/dropped counts, each swap chain's ok/occluded/failed `Present` counts, the video memory
 //!   usage and budget, and the native and Dart pointer-down counts since the previous `ALIVE` line.
@@ -368,6 +370,7 @@ mod present {
             dxgi1_4::{IDXGIAdapter3, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO},
             dxgiformat::DXGI_FORMAT_B8G8R8A8_UNORM,
             dxgitype::{DXGI_SAMPLE_DESC, DXGI_USAGE_RENDER_TARGET_OUTPUT},
+            dxgi::DXGI_ADAPTER_DESC,
             minwindef::{DWORD, UINT},
             windef::HWND,
             winerror::{DXGI_STATUS_OCCLUDED, HRESULT},
@@ -376,6 +379,10 @@ mod present {
             d3d11::{D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION},
             d3dcommon::D3D_DRIVER_TYPE_HARDWARE,
             memoryapi::VirtualProtect,
+            pdh::{
+                PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+                PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE, PDH_HCOUNTER, PDH_HQUERY, PDH_STATUS,
+            },
             unknwnbase::IUnknown,
             winnt::PAGE_READWRITE,
             winuser::{CreateWindowExW, DestroyWindow, InternalGetWindowText, IsWindow, WS_POPUP},
@@ -640,10 +647,90 @@ mod present {
         String::from_utf16_lossy(&buf[..n.max(0) as usize])
     }
 
+    /// Dedicated video memory in use on the whole adapter, all processes: the sum of the `\GPU Adapter Memory(*)\Dedicated
+    /// Usage` instances whose name starts with the adapter's `luid_0x<HighPart>_0x<LowPart>`; the total is
+    /// `DXGI_ADAPTER_DESC::DedicatedVideoMemory`.
+    struct AdapterMemory {
+        query: PDH_HQUERY,
+        counter: PDH_HCOUNTER,
+        luid_prefix: String,
+        total: u64,
+        used: Option<u64>,
+    }
+
+    /// `PDH_MORE_DATA` (`pdhmsg.h`), returned by `PdhGetFormattedCounterArrayW` for the buffer-size call.
+    const PDH_MORE_DATA: PDH_STATUS = 0x800007D2u32 as PDH_STATUS;
+    const ADAPTER_MEMORY_EVERY: u32 = 5;
+
+    impl AdapterMemory {
+        unsafe fn open(adapter: *mut IDXGIAdapter3) -> Option<Self> {
+            if adapter.is_null() {
+                return None;
+            }
+            let mut desc: DXGI_ADAPTER_DESC = std::mem::zeroed();
+            if (*adapter).GetDesc(&mut desc) < 0 {
+                return None;
+            }
+            let mut query: PDH_HQUERY = null_mut();
+            if PdhOpenQueryW(null(), 0, &mut query) != 0 {
+                return None;
+            }
+            let path: Vec<u16> = "\\GPU Adapter Memory(*)\\Dedicated Usage\0".encode_utf16().collect();
+            let mut counter: PDH_HCOUNTER = null_mut();
+            if PdhAddEnglishCounterW(query, path.as_ptr(), 0, &mut counter) != 0 {
+                PdhCloseQuery(query);
+                return None;
+            }
+            Some(AdapterMemory {
+                query,
+                counter,
+                luid_prefix: format!(
+                    "luid_0x{:08x}_0x{:08x}",
+                    desc.AdapterLuid.HighPart as u32, desc.AdapterLuid.LowPart
+                ),
+                total: desc.DedicatedVideoMemory as u64,
+                used: None,
+            })
+        }
+
+        unsafe fn sample(&mut self) {
+            self.used = None;
+            if PdhCollectQueryData(self.query) != 0 {
+                return;
+            }
+            let (mut size, mut count): (DWORD, DWORD) = (0, 0);
+            if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_LARGE, &mut size, &mut count, null_mut())
+                != PDH_MORE_DATA
+            {
+                return;
+            }
+            let mut buf = vec![0u64; (size as usize + 7) / 8];
+            let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
+            if PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_LARGE, &mut size, &mut count, items) != 0 {
+                return;
+            }
+            let mut used = 0u64;
+            for i in 0..count as usize {
+                let item = &*items.add(i);
+                let mut len = 0;
+                while *item.szName.add(len) != 0 {
+                    len += 1;
+                }
+                let name = String::from_utf16_lossy(std::slice::from_raw_parts(item.szName, len)).to_lowercase();
+                if name.starts_with(&self.luid_prefix) {
+                    used += (*item.FmtValue.u.largeValue()).max(0) as u64;
+                }
+            }
+            self.used = Some(used);
+        }
+    }
+
     pub struct Watch {
         attempts: u32,
         installed: bool,
         adapter: *mut IDXGIAdapter3,
+        adapter_memory: Option<AdapterMemory>,
+        ticks: u32,
         stall_presents: u64,
         stall_frames: i64,
         stall_since: Instant,
@@ -657,6 +744,8 @@ mod present {
                 attempts: 0,
                 installed: false,
                 adapter: null_mut(),
+                adapter_memory: None,
+                ticks: 0,
                 stall_presents: 0,
                 stall_frames: 0,
                 stall_since: Instant::now(),
@@ -665,7 +754,8 @@ mod present {
             }
         }
 
-        /// `(usage, budget)` of the process's local video memory, bytes.
+        /// `(usage, budget)` of the process's local video memory as `IDXGIAdapter3::QueryVideoMemoryInfo` reports it,
+        /// bytes.
         fn vram(&self) -> Option<(u64, u64)> {
             if self.adapter.is_null() {
                 return None;
@@ -675,10 +765,20 @@ mod present {
             (hr >= 0).then_some((info.CurrentUsage, info.Budget))
         }
 
+        /// `(used, total)` dedicated video memory of the whole adapter, bytes, from the last `AdapterMemory::sample`.
+        fn gpu(&self) -> Option<(u64, u64)> {
+            let m = self.adapter_memory.as_ref()?;
+            Some((m.used?, m.total))
+        }
+
         fn vram_text(&self) -> String {
+            let gpu = match self.gpu() {
+                Some((u, t)) => format!("gpu={}MiB/{}MiB", u >> 20, t >> 20),
+                None => "gpu=?".to_owned(),
+            };
             match self.vram() {
-                Some((u, b)) => format!("vram={}MiB/{}MiB", u >> 20, b >> 20),
-                None => "vram=?".to_owned(),
+                Some((u, b)) => format!("{} proc_dxgi={}MiB/{}MiB", gpu, u >> 20, b >> 20),
+                None => format!("{} proc_dxgi=?", gpu),
             }
         }
 
@@ -688,6 +788,10 @@ mod present {
                 match unsafe { install(&mut self.adapter) } {
                     Ok(n) => {
                         self.installed = true;
+                        self.adapter_memory = unsafe { AdapterMemory::open(self.adapter) };
+                        if let Some(m) = self.adapter_memory.as_mut() {
+                            unsafe { m.sample() };
+                        }
                         log::info!("[ui-watchdog] present hook installed vtables={} {}", n, self.vram_text());
                     }
                     Err(e) => log::warn!("[ui-watchdog] present hook attempt {} failed: {}", self.attempts, e),
@@ -771,14 +875,20 @@ mod present {
             for l in lines {
                 log::warn!("{}", l);
             }
-            if let Some((u, b)) = self.vram() {
-                let ratio = if b == 0 { 0.0 } else { u as f64 / b as f64 };
+            self.ticks = self.ticks.wrapping_add(1);
+            if self.ticks % ADAPTER_MEMORY_EVERY == 0 {
+                if let Some(m) = self.adapter_memory.as_mut() {
+                    unsafe { m.sample() };
+                }
+            }
+            if let Some((u, t)) = self.gpu() {
+                let ratio = if t == 0 { 0.0 } else { u as f64 / t as f64 };
                 if !self.vram_pressure && ratio >= VRAM_PRESSURE {
                     self.vram_pressure = true;
-                    log::warn!("[ui-watchdog] VRAM-PRESSURE usage={}MiB budget={}MiB", u >> 20, b >> 20);
+                    log::warn!("[ui-watchdog] VRAM-PRESSURE {}", self.vram_text());
                 } else if self.vram_pressure && ratio < VRAM_OK {
                     self.vram_pressure = false;
-                    log::warn!("[ui-watchdog] VRAM-OK usage={}MiB budget={}MiB", u >> 20, b >> 20);
+                    log::warn!("[ui-watchdog] VRAM-OK {}", self.vram_text());
                 }
             }
         }

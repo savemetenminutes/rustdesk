@@ -1571,6 +1571,14 @@ class RustdeskImpl {
   }
 
   void mainDisplayWindowsLog({required String message, dynamic hint}) {}
+  void mainUiHeartbeat(
+      {required int windowId,
+      required int lagMs,
+      required int pointerDowns,
+      dynamic hint}) {}
+  Future<int> mainUiPing({required int sentMs, dynamic hint}) =>
+      Future.value(sentMs);
+  int mainDiagRequestStamp({dynamic hint}) => 0;
   String mainTopWindowRectAt({required int x, required int y, dynamic hint}) =>
       '';
   Future<String> sessionSetKeyboardExcludeShortcuts(

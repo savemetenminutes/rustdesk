@@ -485,9 +485,11 @@ impl VideoRenderer {
             write_lock.get_mut(&display)
         };
         let Some(info) = opt_info else {
+            crate::ui_watchdog::record_video(display, "rgba", false);
             return false;
         };
         if info.texture_rgba_ptr == usize::default() {
+            crate::ui_watchdog::record_video(display, "rgba", false);
             return false;
         }
 
@@ -502,9 +504,11 @@ impl VideoRenderer {
             // Peer info's handling is async and may be late than video frame's handling
             // Allow peer info not set, but not allow wrong width/height for correct local cursor position
             if info.size != (0, 0) {
+                crate::ui_watchdog::record_video(display, "rgba", false);
                 return false;
             }
         }
+        crate::ui_watchdog::record_video(display, "rgba", self.on_rgba_func.is_some());
         if let Some(func) = &self.on_rgba_func {
             unsafe {
                 func(
@@ -534,11 +538,14 @@ impl VideoRenderer {
             write_lock.get_mut(&display)
         };
         let Some(info) = opt_info else {
+            crate::ui_watchdog::record_video(display, "gpu", false);
             return false;
         };
         if info.gpu_output_ptr == usize::default() {
+            crate::ui_watchdog::record_video(display, "gpu", false);
             return false;
         }
+        crate::ui_watchdog::record_video(display, "gpu", self.on_texture_func.is_some());
         if let Some(func) = &self.on_texture_func {
             unsafe { func(info.gpu_output_ptr as _, texture) };
         }

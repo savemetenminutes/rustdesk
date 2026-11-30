@@ -47,6 +47,8 @@ pub mod flutter;
 pub mod flutter_ffi;
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 pub mod settings_expr;
+#[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
+pub mod ui_watchdog;
 use common::*;
 mod auth_2fa;
 mod trusted_devices;

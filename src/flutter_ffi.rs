@@ -749,6 +749,23 @@ pub fn session_peer_option(session_id: SessionID, name: String, value: String) {
     }
 }
 
+/// Heartbeat of a window isolate, once per second; `lag_ms` is the isolate's event-loop lag, `pointer_downs` its total
+/// of pointer-downs (`ui_watchdog`).
+pub fn main_ui_heartbeat(window_id: i64, lag_ms: i64, pointer_downs: i64) -> SyncReturn<()> {
+    crate::ui_watchdog::heartbeat(window_id, lag_ms, pointer_downs);
+    SyncReturn(())
+}
+
+/// Round trip through the `flutter_rust_bridge` worker pool: the caller measures the time to the reply.
+pub fn main_ui_ping(sent_ms: i64) -> i64 {
+    sent_ms
+}
+
+/// Modification time of `diag-request` in the config directory, 0 when absent (`ui_watchdog::diag_request_stamp`).
+pub fn main_diag_request_stamp() -> SyncReturn<i64> {
+    SyncReturn(crate::ui_watchdog::diag_request_stamp())
+}
+
 /// Writes a window-placement trace line from Flutter to the RustDesk log at `info`, so that the release log filter
 /// (`debug`, `hbb_common::init_log()`) keeps it.
 pub fn main_display_windows_log(message: String) -> SyncReturn<()> {
